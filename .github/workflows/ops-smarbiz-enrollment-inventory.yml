@@ -1,0 +1,79 @@
+name: Inventory Smarbiz backup candidates without reading app data
+on:
+  push:
+    branches: [ops/smarbiz-enrollment-inventory-20261211]
+    paths: [.github/workflows/ops-smarbiz-enrollment-inventory.yml]
+permissions: {}
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read current service and database-engine metadata
+        env:
+          HOST: 91.107.151.74
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -euo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 root@"$HOST" 'bash -se' <<'REMOTE'
+          set -eu
+          python3 - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          
+          def lines(command):
+              if not shutil.which(command[0]):
+                  return []
+              p = subprocess.run(command, capture_output=True, text=True, timeout=15)
+              return p.stdout.splitlines() if p.returncode == 0 else []
+          
+          units = [line.split()[0].lower() for line in lines(["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"])]
+          containers = [line.lower() for line in lines(["docker", "ps", "--format", "{{.Names}} {{.Image}}"])]
+          names = units + containers
+          
+          services = {
+              "A+ Solution": r"aplussolution|aplus-solution",
+              "A+ Esthetic / Booking": r"a.?esthetic|aestheticbook|aesthetic-book",
+              "Classy": r"classypilates|classy-pilates",
+              "Be Different": r"bedifferent|be-different",
+              "TaskService": r"taskservice",
+              "Publisher": r"publisher",
+              "Reimflow": r"reimflow",
+              "FFM Aktuell": r"ffm-aktuell|ffmaktuell",
+              "GraviQuest / Gravitas": r"graviquest|gravitas",
+              "Nextcloud": r"nextcloud",
+              "A+ Card / Sams Club Lounge": r"apluscard|sams.club|sams_lounge",
+              "A+ Studio": r"a-studio|astudio",
+              "Gravitas VPN": r"gravitas-panel|gravitas-vpn|xray|wg-quick",
+              "BeOnMeet": r"beonmeet",
+              "Rishe Store": r"rishe.store|rishestore",
+              "CamCam": r"camcam|cacmcam",
+              "OrdersVesta": r"ordersvesta|orders-vesta",
+              "OrdersCutella": r"orderscutella|orders-cutella",
+              "BebinKarato": r"bebinkarato",
+              "Flashloan research service": r"flashloan|arbitrage-lab",
+              "Vesta Accounting": r"vesta.?accounting|hesab",
+              "Vesta / Cutella storefront": r"vestacutella|wordpress|woocommerce",
+              "PWYW": r"pwyw",
+          }
+          storage = {
+              "PostgreSQL": r"postgres",
+              "MariaDB/MySQL": r"mariadb|mysql",
+              "MongoDB": r"mongo",
+              "Redis/Valkey": r"redis|valkey",
+          }
+          known = [label for label, pattern in services.items() if any(re.search(pattern, name) for name in names)]
+          database = [label for label, pattern in storage.items() if any(re.search(pattern, name) for name in names)]
+          free = shutil.disk_usage("/").free // (1024 ** 3)
+          print("ENROLLMENT_SERVICES=" + (", ".join(known) or "No recognized service name"))
+          print("ENROLLMENT_DATABASE_SERVICES=" + (", ".join(database) or "None identified"))
+          print(f"ENROLLMENT_HOST_CAPACITY=root_free_gib:{free},running_systemd_services:{len(units)},running_containers:{len(containers)}")
+          print("ENROLLMENT_TOOLS=" + ",".join(name for name in ("pg_dump", "mariadb-dump", "mysqldump", "sqlite3", "age") if shutil.which(name)))
+          print("ENROLLMENT_INVENTORY_COMPLETE")
+          PY
+          REMOTE
